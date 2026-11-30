@@ -171,7 +171,7 @@ pre.sample{background:var(--bg);border:1px solid var(--line);border-radius:8px;p
   <div class="wrap bar">
     <div class="brand">
       <svg class="mark" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" rx="9" fill="var(--nav)"/><path d="M9 11h12M9 16h12M9 21h7" stroke="var(--nav-ink)" stroke-width="1.8" stroke-linecap="round"/><path d="M17 21l4 4 8-10" fill="none" stroke="var(--gold)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <div><b>Sổ Tay Ra Đề</b><small>Soạn · kiểm tra · trộn mã đề · bản 24/11/2026 (6)</small></div>
+      <div><b>Sổ Tay Ra Đề</b><small>Soạn · kiểm tra · trộn mã đề · bản 01/12/2026 (10)</small></div>
     </div>
     <span class="status" id="saveStatus">Đã lưu trong trình duyệt này</span>
     <button class="btn small" data-act="backup">Sao lưu</button>
@@ -1379,7 +1379,7 @@ V.matrix=()=>{
     <label class="check"><input type="checkbox" id="m-tfEach" data-flag="tfEach" ${S.tfEach?'checked':''}>Đúng/Sai: mỗi ý tính là một câu, đánh số tiếp theo trắc nghiệm (mẫu trường)</label>
     <p class="hint">${S.tfEach?`Mỗi ý Đúng/Sai được ${vn(per('tf'))} điểm; mỗi câu dẫn có 2–4 ý (chọn khi soạn). Mức độ có thể đặt riêng cho từng ý khi soạn.`:`Câu đúng/sai chấm theo số ý trả lời đúng: 1 ý ${tfRule()[0]}, 2 ý ${tfRule()[1]}, 3 ý ${tfRule()[2]}, 4 ý ${tfRule()[3]} điểm.`} Câu tự luận có thể đặt điểm riêng khi soạn.</p>
   </section>
-  <section class="card"><div class="card-head"><h2>Chủ đề và yêu cầu cần đạt</h2><button class="btn small" data-act="add-topic">＋ Thêm chủ đề</button></div>
+  <section class="card"><div class="card-head"><h2>Chủ đề và yêu cầu cần đạt</h2><span class="row"><button class="btn small" data-act="mx-open">Tải ma trận có sẵn (Word)</button><button class="btn small" data-act="add-topic">＋ Thêm chủ đề</button></span></div>
     ${topics?'<div class="topic-row topic-head small muted"><span>Chương</span><span>Nội dung (gắn cho câu hỏi)</span><span>Yêu cầu cần đạt</span><span></span></div>'+topics:'<p class="muted">Chưa có chủ đề. Thêm chủ đề để gắn cho từng câu và lập bản đặc tả; câu lệnh gửi AI cũng bám theo đây.</p>'}
   </section>
   <section class="card"><div class="card-head"><h2>Bản đặc tả theo câu đã soạn</h2><button class="btn small" data-act="go-matrix">Tùy chỉnh mẫu và tải file Word →</button></div>
@@ -1575,9 +1575,362 @@ function backupHTML(){
     <div class="row"><input type="file" id="bk-file" accept=".json,.txt,application/json"><button class="btn" data-act="restore">Khôi phục</button></div>
   </div>`;
 }
+/* ---------- Tải ma trận – đặc tả có sẵn (file Word .docx) ---------- */
+/* Đọc document.xml thành đoạn và bảng; mỗi ô giữ danh sách đoạn để so vị trí dòng giữa các ô cùng hàng */
+function mxReadXml(xml){
+  const body=[],stack=[];let para=null,inT=false,depth=0;
+  const re=/<(\/?)(w:tbl|w:tr|w:tc|w:p|w:t|w:gridSpan|w:vMerge|w:gridBefore|w:br|w:tab)(\s[^>]*?)?(\/?)>|([^<]+)/g;let m;
+  const top=()=>stack[stack.length-1];
+  while((m=re.exec(xml))){
+    if(m[5]!=null){if(inT&&para)para.t+=m[5].replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&');continue}
+    const close=m[1]==='/',tag=m[2],attr=m[3]||'',self=m[4]==='/';
+    const val=(attr.match(/w:val="([^"]*)"/)||[])[1];
+    if(tag==='w:t'){inT=!close&&!self;continue}
+    if(tag==='w:br'||tag==='w:tab'){if(para&&!close)para.t+=tag==='w:br'?'\n':' ';continue}
+    if(tag==='w:tbl'){
+      if(close){const t=stack.pop();depth--;if(!stack.length)body.push(t)}
+      else{depth++;const t={k:'tbl',rows:[]};if(stack.length&&depth>1){t.nested=top()}stack.push(t)}
+      continue;
+    }
+    const tb=top();
+    if(tag==='w:tr'&&tb){if(!close)tb.rows.push({cells:[],before:0});continue}
+    if(tag==='w:gridBefore'&&tb&&tb.rows.length){tb.rows[tb.rows.length-1].before=+val||0;continue}
+    if(tag==='w:tc'&&tb){const r=tb.rows[tb.rows.length-1];if(!close&&r)r.cells.push({span:1,vm:null,paras:[]});continue}
+    if(tag==='w:gridSpan'&&tb){const r=tb.rows[tb.rows.length-1],c=r&&r.cells[r.cells.length-1];if(c&&!c.spanSet){c.span=+val||1;c.spanSet=1}continue}
+    if(tag==='w:vMerge'&&tb){const r=tb.rows[tb.rows.length-1],c=r&&r.cells[r.cells.length-1];if(c&&c.vm==null)c.vm=val==='restart'?'restart':'cont';continue}
+    if(tag==='w:p'){
+      if(!close&&!self){para={t:''}}
+      if(close||self){
+        const p=para||{t:''};para=null;
+        if(!stack.length)body.push({k:'p',t:p.t});
+        else{
+          /* đoạn trong bảng lồng: dồn vào ô của bảng ngoài cùng */
+          const outer=stack[0],r=outer.rows[outer.rows.length-1],c=r&&r.cells[r.cells.length-1];
+          if(c)c.paras.push(p.t);
+        }
+      }
+    }
+  }
+  return body;
+}
+/* Trải bảng thành lưới: ô gộp ngang chiếm nhiều cột; ô gộp dọc trỏ về ô bắt đầu */
+function mxGrid(tbl){
+  const G=[];
+  tbl.rows.forEach((r,ri)=>{
+    const row=[];let col=r.before||0;
+    r.cells.forEach(c=>{
+      const cell={paras:c.paras.map(x=>x.replace(/\s+/g,' ').trim()),row:ri,col,span:c.span};
+      let ref=cell;
+      if(c.vm==='cont'&&G[ri-1]&&G[ri-1][col])ref=G[ri-1][col];
+      for(let k=0;k<c.span;k++)row[col+k]=ref;
+      col+=c.span;
+    });
+    G.push(row);
+  });
+  return G;
+}
+const mxText=c=>c?c.paras.filter(Boolean).join(' ').replace(/\s+/g,' ').trim():'';
+const mxNum=s=>{const t=String(s||'').replace(/\s+/g,'').replace(',','.').replace(/[^\d.]/g,'');return t&&!isNaN(+t)?+t:null};
+const MX_LV=s=>{const t=String(s||'').trim().toLowerCase().replace(/\.$/,'');
+  if(/^(b|biết|nb|nhận biết)$/.test(t))return 0;
+  if(/^(h|hiểu|th|thông hiểu)$/.test(t))return 1;
+  if(/^(vd|vdc|vận dụng|vận dụng cao)$/.test(t))return 2;
+  return -1};
+const MX_TYPE=s=>{const t=String(s||'').toLowerCase();
+  if(/nhiều lựa chọn|nhiều phương án|\bnlc\b|lựa chọn/.test(t))return 'mcq';
+  if(/đúng\s*[-–\/]?\s*sai/.test(t))return 'tf';
+  if(/trả lời ngắn/.test(t))return 'short';
+  if(/tự luận/.test(t))return 'essay';
+  if(/tổng|tỉ lệ|tỷ lệ/.test(t))return 'total';
+  return null};
+/* Một bảng ma trận / đặc tả: tìm hàng mức độ, cột theo dạng câu, cột chương – nội dung – yêu cầu */
+function mxTable(tbl){
+  const G=mxGrid(tbl),nc=Math.max(0,...G.map(r=>r.length));
+  let lr=-1;
+  for(let r=0;r<Math.min(G.length,8)&&lr<0;r++){
+    const n=G[r].filter((c,k)=>c&&c.row===r&&(k===c.col)&&MX_LV(mxText(c))>=0).length;
+    if(n>=3)lr=r;
+  }
+  if(lr<0)return null;
+  const cols=[];
+  for(let k=0;k<nc;k++){
+    const c=G[lr][k];if(!c||c.row!==lr)continue;
+    const lv=MX_LV(mxText(c));if(lv<0)continue;
+    let type=null;
+    for(let r=lr-1;r>=0&&!type;r--){const h=G[r][k];if(h)type=MX_TYPE(mxText(h))}
+    if(type&&type!=='total')cols.push({k,type,level:lv});
+  }
+  if(!cols.length)return null;
+  const head=k=>{let s='';for(let r=0;r<lr;r++){const h=G[r][k];if(h&&!s.includes(mxText(h)))s+=' '+mxText(h)}return s.toLowerCase()};
+  let cChap=-1,cCont=-1,cReq=-1;
+  for(let k=0;k<nc;k++){
+    if(cols.some(c=>c.k===k))continue;
+    const h=head(k);
+    if(cReq<0&&/yêu cầu cần đạt/.test(h))cReq=k;
+    else if(cCont<0&&/nội dung|đơn vị kiến thức/.test(h))cCont=k;
+    else if(cChap<0&&/chương|chủ đề/.test(h))cChap=k;
+  }
+  const body=[],totals={};
+  for(let r=lr+1;r<G.length;r++){
+    const first=mxText((G[r].find(Boolean)));
+    if(/^(tổng|tỉ lệ|tỷ lệ|tổng cộng)/i.test(first)){
+      const kind=/điểm/i.test(first)?'pts':/câu/i.test(first)?'n':/tỉ lệ|tỷ lệ/i.test(first)?'pct':'n';
+      if(!totals[kind]){totals[kind]={};cols.forEach(c=>{const x=G[r][c.k];if(x&&x.col===c.k)totals[kind][c.k]=mxNum(mxText(x))})}
+      continue;
+    }
+    body.push(r);
+  }
+  return {G,lr,cols,cChap,cCont,cReq,body,totals,isSpec:cReq>=0};
+}
+const MX_BAI=/^\s*((?:bài|tiết|chủ đề|chủ điểm|nội dung)\s*\d+[a-z]?)\b/i;
+const MX_CHAP=/^\s*((?:chương|chủ đề|phần)\s*[\dIVX]+)/i;
+/* đánh số đoạn của ô theo dòng thật của hàng bắt đầu ô đó; ô gộp dọc cộng thêm chiều cao các hàng phía trên */
+function mxRowH(T,r){let h=1;T.G[r].forEach(c=>{if(c&&c.row===r)h=Math.max(h,c.paras.length)});return h}
+function mxOffset(T,cell,r){let o=0;for(let x=cell.row;x<r;x++)o+=mxRowH(T,x);return o}
+function mxItems(cell,re,group){
+  const out=[];if(!cell)return out;
+  cell.paras.forEach((t,p)=>{if(!t)return;if(re.test(t))out.push({t,p});else if(group&&out.length&&!MX_BAI.test(t))out[out.length-1].t+=' '+t});
+  if(!out.length){const t=mxText(cell);if(t)out.push({t,p:0})}
+  return out;
+}
+const mxPick=(list,p)=>{let best=list[0];list.forEach(x=>{if(x.p<=p)best=x});return best};
+const mxNorm=s=>String(s||'').toLowerCase().replace(/^\s*(bài|tiết)\s*\d+[a-z]?\s*[.:\-–]?\s*/,'').replace(/[^a-z0-9à-ỹđ]+/g,'');
+const mxBaiNo=s=>{const m=String(s||'').match(/^\s*(?:bài|tiết)\s*(\d+)/i);return m?+m[1]:null};
+const mxCleanBai=s=>String(s||'').replace(/\s+/g,' ').trim().replace(/^((?:Bài|Tiết)\s*\d+[a-z]?)\s*[.:]?\s*(?=\S)/i,'$1. ').replace(/[.;,]\s*$/,'');
+const mxCleanChap=s=>String(s||'').replace(/\s+/g,' ').trim().replace(/^((?:Chương|Chủ đề|Phần)\s*[\dIVX]+)\s*[.:]?\s*(?=\S)/i,'$1. ').replace(/[.;,]\s*$/,'');
+function mxNums(text){
+  const out=[];const re=/(?:câu|c)\s*(\d+)(?:\s*(?:[-–]|đến)\s*(?:câu|c)?\s*(\d+))?/gi;let m;
+  while((m=re.exec(text))){const a=+m[1],b=m[2]?+m[2]:a;for(let x=a;x<=b&&x-a<60;x++)out.push(x)}
+  return out;
+}
+function parseMatrixDocx(xml){
+  const body=mxReadXml(xml),warn=[];
+  const tbls=body.filter(b=>b.k==='tbl').map(mxTable).filter(Boolean);
+  const paras=body.filter(b=>b.k==='p').map(b=>b.t.replace(/\s+/g,' ').trim()).filter(Boolean);
+  const spec=tbls.find(t=>t.isSpec),mat=tbls.find(t=>!t.isSpec)||null;
+  if(!tbls.length)return {error:'Không tìm thấy bảng ma trận hay bản đặc tả có các cột Biết – Hiểu – Vận dụng trong file này.'};
+  /* --- các bài (chủ đề) --- */
+  const topics=[],byKey={};
+  const addTopic=(chapter,name)=>{
+    name=mxCleanBai(name);chapter=mxCleanChap(chapter);if(!name)return null;
+    const k=mxNorm(name)||name;
+    if(byKey[k])return byKey[k];
+    const no=mxBaiNo(name),hit=no!=null&&!/^\d+$/.test(k)?null:null;void hit;
+    const t={chapter,name,req:'',_no:no,_k:k};topics.push(t);byKey[k]=t;return t;
+  };
+  const findTopic=name=>{
+    const k=mxNorm(name);if(k&&byKey[k])return byKey[k];
+    const no=mxBaiNo(name);if(no!=null){const t=topics.find(x=>x._no===no);if(t)return t}
+    if(k){const g=topics.find(x=>x._ks&&x._ks.includes(k));if(g)return g}
+    if(no!=null){const g=topics.find(x=>x._nos&&x._nos.includes(no));if(g)return g}
+    if(k){const t=topics.find(x=>x._k&&x._k.startsWith(k.slice(0,12))||k.startsWith(x._k.slice(0,12)));if(t)return t}
+    return null;
+  };
+  /* bài của một hàng trong bảng: theo ô Nội dung (hoặc ô Chương nếu không có cột nội dung) */
+  const words=t=>String(t.name).toLowerCase().replace(/^\s*(bài|tiết)\s*\d+[a-z]?\s*[.:\-–]?\s*/,'').split(/[^a-z0-9à-ỹđ]+/).filter(w=>w.length>=3&&!['và','của','các','một','những','với'].includes(w));
+  const bestBy=(text,list)=>{const lt=String(text||'').toLowerCase();let best=0,hit=null;list.forEach(x=>{const sc=words(x).filter(w=>lt.includes(w)).length;if(sc>best){best=sc;hit=x}});return hit};
+  const rowBais=(T,r)=>{
+    const okc=c=>c&&c.row>T.lr?c:null;/* bỏ ô tiêu đề bị gộp xuống */
+    const cc=T.cCont>=0?okc(T.G[r][T.cCont]):null,ch=T.cChap>=0?okc(T.G[r][T.cChap]):null;
+    const bais=cc?mxItems(cc,MX_BAI).map(x=>({...x,p:x.p+(cc.row<r?-mxOffset(T,cc,r):0)})):[];
+    const chs=ch?mxItems(ch,MX_CHAP,true).map(x=>({...x,p:x.p-mxOffset(T,ch,r)})):[];
+    return {bais,chs,cc,ch};
+  };
+  const collect=T=>{
+    const seen=new Set();
+    T.body.forEach(r=>{
+      const {bais,chs,cc}=rowBais(T,r);
+      if(cc&&seen.has(cc))return;if(cc)seen.add(cc);
+      const list=bais.length?bais:T.cCont<0&&chs.length?[{t:mxText(T.G[r][T.cChap]),p:0}]:[];
+      list.forEach(b=>{const c=chs.length?mxPick(chs,b.p):null;addTopic(c?c.t:'',b.t)});
+    });
+  };
+  /* Có bản đặc tả: dựng đúng theo bản đặc tả — mỗi ô "Nội dung" là một dòng, giữ nguyên cách nhóm bài
+     và nguyên văn yêu cầu cần đạt từng mức; câu nào ghi ở hàng nào thì thuộc dòng đó, không đoán bài */
+  const groups=new Map();
+  if(spec){
+    if(mat)collect(mat);
+    const matT=topics.splice(0);for(const k in byKey)delete byKey[k];
+    spec.body.forEach(r=>{
+      const {bais,chs,cc}=rowBais(spec,r);if(!cc||groups.has(cc))return;
+      const names=bais.map(b=>mxCleanBai(b.t)).filter(Boolean);if(!names.length)return;
+      const c=chs.length?mxPick(chs,bais[0].p):null;
+      let chapter=c?mxCleanChap(c.t):'';
+      names.forEach(nm=>{const m=matT.find(x=>x._k===mxNorm(nm));if(m&&m.name!==nm)warn.push(`Ma trận ghi “${m.name}”, bản đặc tả ghi “${nm}”; đã dùng tên trong bản đặc tả.`);if(!chapter&&m)chapter=m.chapter});
+      const t={chapter,name:names.join('; '),req:'',_ks:names.map(mxNorm),_nos:names.map(mxBaiNo),_acc:[[],[],[]],_lv:0};
+      topics.push(t);groups.set(cc,t);
+    });
+    const done=new Set(),LVN=['Biết','Hiểu','Vận dụng'];
+    spec.body.forEach(r=>{
+      const rc=spec.G[r][spec.cReq];if(!rc||rc.row<=spec.lr||done.has(rc))return;done.add(rc);
+      const t=groups.get(rowBais(spec,rc.row).cc);if(!t)return;
+      rc.paras.forEach(line=>{
+        let x=line.trim();if(!x)return;
+        const m=x.match(/^(biết|nhận biết|hiểu|thông hiểu|vận dụng(?: cao)?)\s*(?::\s*|$)/i);
+        if(m){t._lv=/hiểu/i.test(m[1])?1:/vận/i.test(m[1])?2:0;x=x.slice(m[0].length).trim();if(!x)return}
+        t._acc[t._lv].push(x);
+      });
+    });
+    topics.forEach(t=>{t.req=t._acc.map((L,k)=>L.length?`${LVN[k]}: ${L.join(' ')}`:'').filter(Boolean).join('\n');delete t._acc;delete t._lv});
+  }else if(mat)collect(mat);
+  /* --- các câu: số câu ghi trong bản đặc tả (Câu 1, Câu 2…) hoặc số lượng trong ma trận --- */
+  const slots=[];
+  const fromNums=T=>{
+    const seenCell=new Set();
+    T.body.forEach(r=>T.cols.forEach(cd=>{
+      const cell=T.G[r][cd.k];if(!cell||seenCell.has(cell))return;seenCell.add(cell);
+      const {bais,cc}=rowBais(T,cell.row);
+      /* hàng con theo mức độ (ô Nội dung gộp từ hàng trên): chọn bài theo yêu cầu cần đạt ghi cùng hàng */
+      let byReq=null;
+      if(T!==spec&&bais.length>1&&cc&&cc.row<cell.row&&T.cReq>=0){const rc=T.G[cell.row][T.cReq];if(rc&&rc.row===cell.row)byReq=bestBy(rc.paras.join(' '),bais.map(b=>findTopic(b.t)).filter(Boolean))}
+      /* "Câu" và số bị xuống dòng (Câu / 7, Câu1 / 0): nối lại trước khi đọc */
+      const ps=[];cell.paras.forEach((t,p)=>{const L=ps[ps.length-1];if(L&&/(?:câu|c)\s*\d*\s*$/i.test(L.t)&&/^\s*\d/.test(t))L.t+=t.trim();else ps.push({t,p})});
+      ps.forEach(({t,p})=>{mxNums(t).forEach(n=>{
+        const b=bais.length?mxPick(bais,p):null,tp=(T===spec&&groups.get(cc))||byReq||(b?findTopic(b.t):topics[0]);
+        slots.push({n,type:cd.type,level:cd.level,topic:tp?tp.name:''});
+      })});
+    }));
+  };
+  if(spec)fromNums(spec);
+  if(!slots.length&&mat)fromNums(mat);
+  let numbered=slots.length>0;
+  if(!numbered){
+    const T=mat||spec,seenCell=new Set();
+    T.body.forEach(r=>T.cols.forEach(cd=>{
+      const cell=T.G[r][cd.k];if(!cell||seenCell.has(cell))return;seenCell.add(cell);
+      const n=mxNum(mxText(cell));if(!n)return;
+      /* ô gộp dọc qua nhiều bài: chia lần lượt cho các bài */
+      const span=[];T.body.forEach(rr=>{if(T.G[rr][cd.k]===cell){rowBais(T,rr).bais.forEach(b=>{const tp=findTopic(b.t);if(tp&&!span.includes(tp))span.push(tp)})}});
+      for(let i=0;i<Math.round(n);i++){const tp=span.length?span[i%span.length]:topics[0];slots.push({n:null,type:cd.type,level:cd.level,topic:tp?tp.name:''})}
+    }));
+    if(slots.length)warn.push('File không ghi số câu (Câu 1, Câu 2…) nên phần mềm chia câu theo số lượng trong ma trận. Thầy cô xem lại bài của từng câu.');
+  }
+  if(!slots.length)return {error:'Đọc được bảng nhưng không thấy số câu nào trong các cột Biết – Hiểu – Vận dụng.'};
+  /* trùng số câu (ghi nhầm): chỗ sau lấy số câu còn thiếu */
+  const seenN=new Set(),S2=[],dup=[];slots.forEach(s=>{if(s.n!=null){if(seenN.has(s.n)){dup.push(s);return}seenN.add(s.n)}S2.push(s)});
+  if(dup.length){
+    const miss=[];for(let i=1;i<=Math.max(...seenN)+dup.length;i++)if(!seenN.has(i))miss.push(i);
+    dup.forEach(s=>{const old=s.n;s.n=miss.shift();seenN.add(s.n);S2.push(s);warn.push(`Câu ${old} ghi hai lần; chỗ thứ hai (${TY[s.type]}, ${['Biết','Hiểu','Vận dụng'][s.level]} – ${s.topic}) đã đánh thành Câu ${s.n}.`)});
+  }
+  const order={mcq:0,tf:1,short:2,essay:3};
+  S2.sort((a,b)=>a.n!=null&&b.n!=null?a.n-b.n:order[a.type]-order[b.type]||a.level-b.level);
+  if(numbered){const ns=S2.map(s=>s.n);for(let i=1;i<=Math.max(...ns);i++)if(!ns.includes(i))warn.push(`Không thấy Câu ${i} trong bản đặc tả.`)}
+  /* số câu đọc được khác dòng "Tổng số câu" của bản đặc tả */
+  if(numbered&&spec&&spec.totals.n){const tot=spec.cols.reduce((a,c)=>a+(spec.totals.n[c.k]||0),0);if(tot&&tot!==S2.length)warn.push(`Bản đặc tả ghi tổng ${tot} câu nhưng phần mềm đọc được ${S2.length} câu; thầy cô xem lại.`)}
+  /* --- điểm --- */
+  /* điểm lấy từ bảng có dòng "Tổng số câu" khớp với số câu đọc được (bảng ghi lệch thì bỏ qua) */
+  const pts={};
+  const nOf=t=>S2.filter(s=>s.type===t).length;
+  const sumBy=(T,row,t)=>T.cols.filter(c=>c.type===t).reduce((a,c)=>a+(row[c.k]||0),0);
+  const fits=T=>T.totals.pts&&T.totals.n&&['mcq','tf','short','essay'].every(t=>sumBy(T,T.totals.n,t)===nOf(t));
+  const PT=[spec,mat].filter(Boolean).find(fits);
+  if(PT)['mcq','tf','short','essay'].forEach(t=>{const p=sumBy(PT,PT.totals.pts,t);if(p>0)pts[t]=p});
+  else if([spec,mat].some(T=>T&&T.totals.pts))warn.push('Dòng “Tổng số câu / Tổng số điểm” không khớp với số câu; điểm mỗi câu lấy theo phần mô tả cấu trúc (thầy cô xem lại ở bước 2).');
+  const per={};
+  ['mcq','tf','short','essay'].forEach(t=>{const n=nOf(t);if(!n)return;if(pts[t]!=null&&pts[t]>0)per[t]=pts[t]/n});
+  const txt=paras.join('\n');
+  const perTxt=re=>{const m=txt.match(re);return m?mxNum(m[1]):null};
+  if(per.mcq==null&&nOf('mcq'))per.mcq=perTxt(/nhiều lựa chọn[^\n]*?mỗi câu\s*([\d,.]+)/i)||0.25;
+  if(per.tf==null&&nOf('tf'))per.tf=perTxt(/đúng\s*\/?\s*sai[^\n]*?mỗi câu\s*([\d,.]+)/i)||0.25;
+  if(per.short==null&&nOf('short'))per.short=perTxt(/trả lời ngắn[^\n]*?mỗi câu\s*([\d,.]+)/i)||0.5;
+  if(per.essay==null&&nOf('essay')){const m=txt.match(/tự luận[^\n]*?([\d,.]+)\s*điểm/i);const tot=m?mxNum(m[1]):null;per.essay=tot?tot/nOf('essay'):1}
+  const r4=x=>Math.round(x*10000)/10000;
+  /* --- thông tin đề --- */
+  const info={},tpl={};
+  const T0=txt.toUpperCase();
+  /* giữa kì hay cuối kì: theo dòng tiêu đề (KHUNG MA TRẬN… / ĐỀ KIỂM TRA…) trước, rồi mới đến các dòng khác */
+  const KIND=/(GIỮA|CUỐI)\s*(?:HỌC\s*K[ÌỲIY]|HK)\s*(II|2|I|1)?\b/;
+  const kindOf=s=>{const m=String(s).toUpperCase().match(KIND);return m?{k:m[1]==='GIỮA'?'giữa':'cuối',hk:/^(II|2)$/.test(m[2]||'')?'II':'I'}:null};
+  const head=paras.find(p=>/ma trận|đặc tả|đề kiểm tra|đề thi/i.test(p)&&kindOf(p));
+  const K=kindOf(head||'')||kindOf(T0),kind=K?K.k:'',hk=K?K.hk:'I';
+  if(head){const other=paras.find(p=>p!==head&&kindOf(p)&&kindOf(p).k!==kind);if(other)warn.push(`Tiêu đề ghi “${kind} học kỳ” nhưng dòng “${other.slice(0,60)}” ghi khác; đã theo tiêu đề. Thầy cô nên sửa lại dòng đó trong file.`)}
+  if(kind)info.title=`Kiểm tra ${kind} học kỳ ${hk}`;
+  const g=T0.match(/LỚP\s*(\d{1,2})/);if(g)info.grade=g[1];
+  if(/KHOA HỌC TỰ NHIÊN|KHTN/.test(T0))info.subject='Khoa học tự nhiên';
+  else{const m=txt.match(/MÔN\s*:?\s*([^\n,(]+?)(?:\s*,|\s*\(|\s+LỚP|\n|$)/i);if(m)info.subject=m[1].trim().toLowerCase().replace(/^./,c=>c.toUpperCase())}
+  const pm=txt.match(/phân môn\s*:?\s*(hóa|hoá|lí|lý|vật lí|vật lý|sinh)/i);
+  if(pm){const v=pm[1].toLowerCase();tpl.phanMon=/hóa|hoá/.test(v)?'Hóa học':/sinh/.test(v)?'Sinh học':'Vật lí'}
+  const d=txt.match(/thời gian[^\n\d]*(\d+)\s*phút/i);if(d)info.duration=+d[1];
+  const y=txt.match(/năm học\s*:?\s*(\d{4})\s*[-–]\s*(\d{4})/i);if(y)info.year=`${y[1]} – ${y[2]}`;
+  const sc=paras.filter(p=>/^\+?\s*mạch\s/i.test(p)).map(p=>p.replace(/^\+\s*/,''));if(sc.length)tpl.scope=sc.join('\n');
+  /* --- dựng câu hỏi trống: Đúng/Sai gom các ý liền nhau cùng bài thành một câu dẫn (tối đa 4 ý) --- */
+  const qs=[];let lead=null;const maxTf=/giữa/i.test(info.title||'')?2:4;/* mẫu giữa kì: mỗi câu dẫn 2 ý */
+  S2.forEach(s=>{
+    if(s.type==='tf'){
+      if(lead&&lead.topic===s.topic&&lead.tf.length<maxTf&&(s.n==null||lead._last===s.n-1)){lead.tf.push({text:'',ans:true,level:s.level});lead._last=s.n;return}
+      lead=Object.assign(newQ('tf',s.level),{topic:s.topic,tf:[{text:'',ans:true,level:s.level}],_last:s.n});qs.push(lead);return;
+    }
+    lead=null;qs.push(Object.assign(newQ(s.type,s.level),{topic:s.topic}));
+  });
+  /* câu dẫn chỉ có 1 ý: nhập vào câu dẫn trước đó nếu còn chỗ */
+  for(let i=qs.length-1;i>0;i--){const q=qs[i],p=qs[i-1];if(q.type==='tf'&&q.tf.length===1&&p.type==='tf'&&p.tf.length<maxTf){p.tf.push(...q.tf);qs.splice(i,1)}}
+  qs.forEach(q=>{delete q._last;if(q.type==='tf'&&q.tf.length===1)q.tf.push({text:'',ans:true,level:q.tf[0].level})});
+  const target={mcq:[0,0,0],tf:[0,0,0],short:[0,0,0],essay:[0,0,0]};
+  S2.forEach(s=>target[s.type][s.level]++);
+  const points={mcq:r4(per.mcq||0.25),tf:r4((per.tf||0.25)*4),short:r4(per.short||0.5),essay:r4(per.essay||1)};
+  const score=r4(['mcq','tf','short','essay'].reduce((a,t)=>a+nOf(t)*(t==='tf'?points.tf/4:points[t]),0));
+  info.score=score;
+  topics.forEach(t=>{delete t._no;delete t._k;delete t._ks;delete t._nos});
+  return {info,tpl,topics,questions:qs,target,points,slots:S2,warn,score,numbered};
+}
+/* yêu cầu cần đạt: giữ chữ Biết:/Hiểu:/Vận dụng: ở đầu dòng */
+function mxReq(lines){
+  const out=[];
+  lines.forEach(l=>{
+    const t=l.trim();if(!t)return;
+    if(/^(biết|hiểu|vận dụng|nhận biết|thông hiểu)\s*:?\s*$/i.test(t)){out.push(t.replace(/\s*:?\s*$/,':'));return}
+    if(out.length&&/:$/.test(out[out.length-1]))out[out.length-1]+=' '+t;else out.push(t);
+  });
+  return out.join('\n');
+}
+
+let mxParsed=null,mxName='';
+function mxHTML(){
+  const r=mxParsed,has=S.questions.some(q=>!isBlankQ(q));
+  let body=`<p>Chọn file Word (.docx) có <b>khung ma trận</b> và/hoặc <b>bản đặc tả</b>. Phần mềm đọc các bài, yêu cầu cần đạt, số câu theo dạng câu và mức độ, đúng số Câu 1, Câu 2… ghi trong bản đặc tả, rồi dựng sẵn khung đề với các câu để trống đúng bài và mức độ.</p>
+  <label class="field"><span>File ma trận – đặc tả</span><input type="file" id="mx-file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>`;
+  if(r&&r.error)body+=`<p class="pill warn">${esc(r.error)}</p>`;
+  if(r&&!r.error){
+    const i=r.info,cnt=t=>r.slots.filter(s=>s.type===t).length;
+    const lines=[['File',mxName],['Tên bài kiểm tra',i.title],['Môn',[i.subject,i.grade&&'lớp '+i.grade,r.tpl.phanMon&&'phân môn '+r.tpl.phanMon].filter(Boolean).join(', ')],['Thời gian',i.duration&&i.duration+' phút'],['Phạm vi',r.tpl.scope]].filter(x=>x[1]);
+    const parts=TYK.filter(t=>cnt(t)).map(t=>`${cnt(t)} câu ${TY[t].toLowerCase()} (${vn(t==='tf'?r.points.tf/4:r.points[t])} điểm/câu)`);
+    let n=0;const no=s=>s.n!=null?s.n:++n;
+    const rows=r.topics.map(t=>{const ss=r.slots.filter(s=>s.topic===t.name);return `<tr><td>${esc(t.chapter)}</td><td><b>${esc(t.name)}</b>${t.req?'':'<br><span class="small muted">chưa có yêu cầu cần đạt</span>'}</td><td>${ss.map(s=>`Câu ${no(s)} <span class="small muted">(${TY[s.type]}, ${LV[s.level]})</span>`).join('<br>')||'<span class="muted">—</span>'}</td></tr>`}).join('');
+    body+=`<h3>Phần mềm đọc được</h3><div class="table-wrap"><table class="t"><tbody>${lines.map(([k,v])=>`<tr><th scope="row">${k}</th><td>${esc(v)}</td></tr>`).join('')}<tr><th scope="row">Cấu trúc</th><td>${parts.join('; ')}. Tổng <b>${vn(r.score)} điểm</b>.</td></tr></tbody></table></div>
+    <div class="table-wrap"><table class="t"><thead><tr><th>Chương</th><th>Bài</th><th>Câu</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${r.warn.length?`<p class="hint"><b>Cần xem lại:</b><br>${r.warn.map(esc).join('<br>')}</p>`:''}
+    ${has?'<p class="pill warn">Đề hiện tại đã có câu hỏi. Dùng ma trận này sẽ thay bằng khung câu trống theo ma trận; nên bấm Sao lưu trước.</p>':''}`;
+  }
+  return `<div class="m-head"><h2>Tải ma trận có sẵn</h2><button class="icon" data-act="close" aria-label="Đóng">×</button></div>
+  <div class="m-body">${body}</div>
+  <div class="m-foot"><button class="btn ghost" data-act="close">Hủy</button>${has?'<button class="btn" data-act="backup">Sao lưu trước</button>':''}<button class="btn primary" data-act="mx-use" ${r&&!r.error?'':'disabled'}>Dùng ma trận này</button></div>`;
+}
+async function mxLoad(file){
+  mxName=file.name;
+  if(/\.doc$/i.test(file.name)){mxParsed={error:'Đây là file .doc kiểu cũ. Thầy cô mở file bằng Word, chọn Lưu thành (Save As) kiểu “Word Document (.docx)” rồi chọn lại.'};openModal(mxHTML());return}
+  try{
+    if(!window.JSZip)throw new Error('nolib');
+    const z=await JSZip.loadAsync(await file.arrayBuffer()),f=z.file('word/document.xml');
+    mxParsed=f?parseMatrixDocx(await f.async('string')):{error:'File này không phải file Word (.docx).'};
+  }catch(e){mxParsed={error:e&&e.message==='nolib'?'Chưa tải được bộ đọc file. Kiểm tra kết nối mạng rồi thử lại.':'Không đọc được file này. Hãy chọn file Word (.docx).'}}
+  openModal(mxHTML());
+}
+function mxUse(){
+  const r=mxParsed;if(!r||r.error)return;
+  const cur=S,n=blank(),keepE=cur.etpl&&cur.etpl.partStyle==='dp';
+  const info={...n.info,dept:cur.info.dept||n.info.dept,school:cur.info.school||n.info.school,group:cur.info.group,year:cur.info.year,title:cur.info.title,subject:cur.info.subject,grade:cur.info.grade,duration:cur.info.duration,codes:cur.info.codes,codeStart:cur.info.codeStart};
+  Object.entries(r.info).forEach(([k,v])=>{if(v!==''&&v!=null)info[k]=v});
+  S={...n,info,points:{...n.points,...r.points},target:r.target,tfEach:true,topics:r.topics,questions:r.questions,
+    tpl:applyLabels({...tplPreset('dp'),signs:cur.tpl.signs.map(s=>s.slice()),place:cur.tpl.place||'Vĩnh Hậu',...r.tpl},'dp'),
+    etpl:keepE?cur.etpl:etplPreset('dp'),ui:{...n.ui,...cur.ui,filter:'all'},view:'matrix'};
+  const cnt=t=>r.slots.filter(s=>s.type===t).length;
+  mxParsed=null;save();closeModal();render();
+  toast(`Đã dựng đề theo ma trận: ${r.slots.length} câu (${TYK.filter(t=>cnt(t)).map(t=>cnt(t)+' '+TY[t].toLowerCase()).join(', ')}). Bấm “Soạn câu lệnh cho AI” hoặc soạn từng câu.`);
+}
+
 function newHTML(){
   return `<div class="m-head"><h2>Bắt đầu đề mới?</h2><button class="icon" data-act="close" aria-label="Đóng">×</button></div>
-  <div class="m-body"><p>Toàn bộ câu hỏi của đề hiện tại sẽ bị xóa khỏi trình duyệt. Thông tin trường, tổ và ma trận được giữ lại.</p><p class="hint">Nếu cần giữ đề này, bấm Sao lưu trước.</p><h3>Hoặc mở tư liệu có sẵn</h3><p class="hint">Khung ma trận và đặc tả trường đã dùng. Các câu hỏi để trống, đúng bài và mức độ; thầy cô chỉ cần soạn nội dung.</p><div class="row">${Object.entries(TULIEU).map(([k,t])=>`<button class="btn" data-act="load-tl" data-v="${k}">${t.label}</button>`).join('')}</div></div>
+  <div class="m-body"><p>Toàn bộ câu hỏi của đề hiện tại sẽ bị xóa khỏi trình duyệt. Thông tin trường, tổ và ma trận được giữ lại.</p><p class="hint">Nếu cần giữ đề này, bấm Sao lưu trước.</p><h3>Hoặc mở tư liệu có sẵn</h3><p class="hint">Khung ma trận và đặc tả trường đã dùng. Các câu hỏi để trống, đúng bài và mức độ; thầy cô chỉ cần soạn nội dung.</p><div class="row">${Object.entries(TULIEU).map(([k,t])=>`<button class="btn" data-act="load-tl" data-v="${k}">${t.label}</button>`).join('')}</div><h3>Hoặc tải ma trận – đặc tả có sẵn</h3><p class="hint">Chọn file Word ma trận, đặc tả của thầy cô; phần mềm dựng khung đề đúng từng câu, bài và mức độ trong file.</p><div class="row"><button class="btn" data-act="mx-open">Tải ma trận có sẵn (Word)</button></div></div>
   <div class="m-foot"><button class="btn ghost" data-act="close">Hủy</button><button class="btn" data-act="backup">Sao lưu trước</button><button class="btn primary" data-act="new-ok">Xóa và bắt đầu</button></div>`;
 }
 
@@ -1633,6 +1986,8 @@ const ACT={
       tpl:applyLabels({...tplPreset('dp'),signs:cur.tpl.signs.map(s=>s.slice()),place:cur.tpl.place||'Vĩnh Hậu',...d.tpl},'dp'),etpl:etplPreset(d.etpl),view:'matrix'};
     closeModal();render();toast('Đã mở tư liệu: '+t.label);
   },
+  'mx-open':()=>{mxParsed=null;openModal(mxHTML())},
+  'mx-use':()=>mxUse(),
   ai:()=>openModal(aiHTML()),
   'copy-ai':()=>copyText('ai-text'),
   import:()=>{parsed=[];openModal(importHTML())},
@@ -1695,6 +2050,7 @@ dialog.addEventListener('input',e=>{
 dialog.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='imp-file'&&t.files[0]){const r=new FileReader();r.onload=()=>{document.getElementById('imp-text').value=r.result;previewImport()};r.readAsText(t.files[0])}
+  if(t.id==='mx-file'&&t.files[0])mxLoad(t.files[0]);
   if(t.id==='bk-file'&&t.files[0]){const r=new FileReader();r.onload=()=>{document.getElementById('bk-in').value=r.result};r.readAsText(t.files[0])}
 });
 
