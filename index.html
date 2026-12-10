@@ -1466,6 +1466,8 @@ function parseBlock(ls,defLevel,hint='',sec=''){
     q.tf=ks.map((c,k)=>({text:tfs[c]||'',ans:toks[k]?toks[k].startsWith('đ'):true}));
   }else if((/^(đ|s|đúng|sai)$/.test(tfAns)||(sec==='tf'&&!ans.length))&&!isEssay){
     q.type='tfs';q._ans=tfAns?tfAns.startsWith('đ'):true; /* một nhận định Đúng/Sai tính là một câu */
+  }else if(sec==='short'&&!isEssay&&!hasPts){
+    q.type='short';q.short=a1; /* câu trong phần “trả lời ngắn” của đề: đáp án dài vẫn là trả lời ngắn */
   }else if(isEssay||hasPts||tfLines.length>=2||!shortUsed||a1.length>12||ans.length>1){
     q.type='essay';q.essay=ans.join('\n');
     if(tfLines.length)q.stem=[st,...tfLines].filter(Boolean).join('\n'); /* ý a), b) của câu tự luận */
@@ -1490,7 +1492,9 @@ function placeParsed(list){
     const tl=q=>q.type==='tf'?q.tf.map((_,k)=>tfLv(q,k)).join():String(q.level);
     const pl=p.type==='tf'?p.tf.map(x=>x.level??'?').join():p._lv?String(p.level):'?';
     const lvOk=q=>{const a=tl(q).split(','),b=pl.split(',');return a.every((x,k)=>b[k]==='?'||b[k]==null||String(b[k])===x)};
-    const slot=free.find(q=>q.topic===p.topic&&lvOk(q))||free.find(lvOk)||free.find(q=>q.topic===p.topic)||free[0];
+    /* câu mang số trùng với số câu ghi trong bản đặc tả: điền đúng ô đó */
+    const byNo=p._no&&at[p._no]&&at[p._no].type===p.type&&isBlankQ(at[p._no])?at[p._no]:null;
+    const slot=byNo||free.find(q=>q.topic===p.topic&&lvOk(q))||free.find(lvOk)||free.find(q=>q.topic===p.topic)||free[0];
     if(!slot){
       const old=p._no&&at[p._no];delete p._no;
       if(old&&old.type===p.type){const keep2={id:old.id,topic:p.topic&&S.topics.some(t=>t.name===p.topic)?p.topic:old.topic||p.topic,points:p.points||old.points};
@@ -1502,6 +1506,104 @@ function placeParsed(list){
     delete p._lv;delete p._no;Object.assign(slot,p,keep);filled++;
   });
   return {filled,added,replaced};
+}
+
+/* ---------- Mở đề Word có sẵn (đề + Hướng dẫn chấm) → văn bản theo mẫu ở trên ---------- */
+/* Đọc đề mẫu trường hoặc đề do skill soạn đề xuất: phần nhiều lựa chọn, Đúng/Sai (câu dẫn chung), trả lời ngắn, tự luận;
+   đáp án lấy từ phần/ file Hướng dẫn chấm (nhiều mã thì lấy đúng mã của đề, phần tự luận dùng chung) */
+function docxLines(xml){
+  const out=[],add=t=>String(t||'').split('\n').forEach(x=>{x=x.replace(/[\s\u00a0]+/g,' ').trim();if(x)out.push(x)});
+  mxReadXml(xml).forEach(b=>{if(b.k==='p')add(b.t);else b.rows.forEach(r=>r.cells.forEach(c=>c.paras.forEach(add)))});
+  return out;
+}
+function examFromLines(L){
+  const sectionOf=t=>/nhiều lựa chọn|nhiều phương án/i.test(t)?'mcq':/đúng\s*[\/–-]?\s*sai/i.test(t)&&!/^câu \d/i.test(t)?'tf':/trả lời ngắn/i.test(t)?'short':/^phần\b.*tự luận/i.test(t)?'essay':'';
+  const isSec=t=>/^(\d\.\s|phần\s|[IVX]+\.\s)/i.test(t)&&sectionOf(t);
+  if(!L.some(t=>/^câu \d+\s*[.:)]/i.test(t))||!L.some(isSec))return null;
+  const keyAt=L.findIndex(t=>/^(hướng dẫn chấm|đáp án và hướng dẫn|đáp án và thang điểm)/i.test(t));
+  const paper=keyAt>=0?L.slice(0,keyAt):L,key=keyAt>=0?L.slice(keyAt):[];
+  const items=[],code=(paper.map(t=>t.match(/^mã đề\s*:?\s*(\w+)/i)).find(Boolean)||[])[1]||'';
+  let mode='',cur=null,lead='',group=0;
+  for(const t of paper){
+    if(/^-+\s*hết\s*-+$/i.test(t)||/^bài làm\b/i.test(t))break;
+    const sec=isSec(t);if(sec){mode=sec;cur=null;continue}
+    if(/phách|^thí sinh không (làm|viết)|^giám (thị|khảo)|^số tờ|^điểm bằng/i.test(t))continue; /* khung phách mặt sau đề */
+    /* "Thí sinh ghi chữ Đ … vào ô tương ứng: Trong một dự án …": phần sau dấu hai chấm là câu dẫn */
+    if(/^thí sinh (ghi|chọn|khoanh|trả lời)/i.test(t)){const rest=t.replace(/^[^:]*:\s*/,'');if(mode!=='tf'||rest===t||rest.length<20)continue;lead=rest.replace(/^[“"]|[”"]$/g,'');group++;cur=null;continue}
+    if(!mode||/^(nội dung câu hỏi|phát biểu|nhận định|đúng|sai|đúng \/ sai)$/i.test(t))continue;
+    const q=t.match(/^câu (\d+)\s*[.:)]?\s*(.*)$/i);
+    if(q){cur={type:mode,prompt:q[2],options:[],answer:'',no:+q[1],group,lead};items.push(cur);
+      if(mode==='mcq'&&/\sA\.\s.*\sB\.\s/.test(q[2])){const at=q[2].search(/\sA\.\s/);cur.prompt=q[2].slice(0,at).trim();cur.options.push(...(' '+q[2].slice(at)).split(/(?:^|\s)[A-D]\.\s*/).map(x=>x.trim()).filter(Boolean))}
+      continue}
+    if(mode==='short'&&/^(trả lời|đáp số|kết quả)\s*:?[\s….]*$/i.test(t))continue;
+    if(mode==='tf'){if(/^[“"]/.test(t)||!cur||cur.group===group){lead=t.replace(/^[“"]|[”"]$/g,'');group++;cur=null}continue}
+    if(mode==='mcq'&&cur&&/^[A-D]\.\s*/.test(t)){cur.options.push(...(' '+t).split(/(?:^|\s)[A-D]\.\s*/).map(x=>x.trim()).filter(Boolean));continue}
+    if(cur)cur.prompt+='\n'+t;
+  }
+  mode='';let letters=[],rows={},shorts={},no=0,text='',block='';
+  const codes=key.map(t=>t.match(/^mã đề\s*:?\s*(\w+)/i)).filter(Boolean).map(m=>m[1]);
+  const chosen=codes.includes(code)?code:codes[0]||'';
+  const tfMark=t=>/^(đúng|đ)$/i.test(t)?'Đ':/^(sai|s)$/i.test(t)?'S':'';
+  for(const t of key){
+    if(/^-+\s*hết\s*-+$/i.test(t))break;
+    const mc=t.match(/^mã đề\s*:?\s*(\w+)/i);if(mc){block=mc[1];mode='';continue}
+    const sec=isSec(t);if(sec){mode=sec;no=0;text='';if(sec==='essay')block='';continue}
+    if(block&&block!==chosen)continue;
+    if(mode==='mcq'&&/^[A-D]$/.test(t))letters.push(t);
+    if(mode==='tf'){const c=t.match(/^câu (\d+)/i);if(/^\d+$/.test(t))no=+t;else if(c)no=+c[1];else if(no&&tfMark(t)){rows[no]=tfMark(t);no=0}}
+    if(mode==='short'){
+      if(/^(câu|đáp án|nội dung|điểm)$/i.test(t))continue;
+      const c=t.match(/^(?:câu\s*)?(\d+)(?:\s*$|\s*[.:)]\s+(.*)$)/i);
+      if(c&&(!no||shorts[no])&&items.some(q=>q.type==='short'&&q.no===+c[1])){no=+c[1];if(c[2])shorts[no]=c[2];continue}
+      if(no)shorts[no]=(shorts[no]?shorts[no]+' ':'')+t;
+    }
+    if(mode==='essay'){
+      if(/^(câu|nội dung|điểm|thang điểm|đáp án)$/i.test(t)||/^\*/.test(t))continue;
+      if(!text&&/^\d+$/.test(t)&&items.some(q=>q.type==='essay'&&q.no===+t)){no=+t;continue}
+      const q=items.find(x=>x.type==='essay'&&x.no===no)||items.filter(x=>x.type==='essay')[0];
+      const pt=t.match(/^(\d+(?:[.,]\d+)?)\s*(điểm|đ)?$/i);
+      if(pt&&text){if(q)q.answer+=(q.answer?'\n':'')+`${text}: ${pt[1].replace('.',',')} điểm`;text=''}else text+=(text?' ':'')+t;
+    }
+  }
+  items.filter(q=>q.type==='mcq').forEach((q,i)=>{if(letters[i])q.answer=letters[i]});
+  items.filter(q=>q.type==='tf').forEach(q=>{if(rows[q.no])q.answer=rows[q.no]});
+  items.filter(q=>q.type==='short').forEach(q=>{if(shorts[q.no])q.answer=shorts[q.no].trim()});
+  return items.length?items:null;
+}
+/* các câu đã đọc → văn bản đúng mẫu của ô dán đề */
+function examToText(items){
+  const H={mcq:'1. Trắc nghiệm nhiều lựa chọn',tf:'2. Câu trắc nghiệm đúng sai',short:'3. Câu trắc nghiệm trả lời ngắn',essay:'PHẦN II. TỰ LUẬN'};
+  const out=[];let sec='',g=null;
+  items.forEach(q=>{
+    if(q.type!==sec){sec=q.type;g=null;out.push('',H[sec])}
+    if(q.type==='tf'&&q.group!==g){g=q.group;if(q.lead)out.push('',`Câu dẫn: ${q.lead}`)}
+    out.push('',`Câu ${q.no}. ${q.type==='essay'?'[Tự luận] ':''}${q.prompt}`);
+    if(q.type==='mcq')q.options.slice(0,4).forEach((o,k)=>out.push(`${ABCD[k]}. ${o}`));
+    if(q.answer)out.push(`Đáp án: ${q.type==='tf'?(q.answer==='Đ'?'Đúng':'Sai'):q.answer}`);
+  });
+  return out.join('\n').trim();
+}
+async function openExamFiles(files){
+  const res=document.getElementById('imp-result');
+  try{
+    const docs=files.filter(f=>/\.docx$/i.test(f.name));
+    if(!docs.length){const r=new FileReader();r.onload=()=>{document.getElementById('imp-text').value=r.result;previewImport()};r.readAsText(files[0]);return}
+    if(!window.JSZip)throw new Error('Chưa tải được bộ đọc file Word. Kiểm tra kết nối mạng rồi thử lại.');
+    const read=[];
+    for(const f of docs){
+      const z=await JSZip.loadAsync(await f.arrayBuffer()),x=z.file('word/document.xml');if(!x)continue;
+      const L=docxLines(await x.async('string')),all=L.join('\n');
+      const isKey=/hướng dẫn chấm|đáp án và/i.test(all)&&!/^câu \d+\..*\n\s*A\./im.test(all);
+      read.push({L:isKey&&!L.some(t=>/^(hướng dẫn chấm|đáp án và)/i.test(t))?['Hướng dẫn chấm',...L]:L,isKey});
+    }
+    read.sort((a,b)=>a.isKey-b.isKey);
+    const items=examFromLines(read.flatMap(r=>r.L));
+    if(!items){res.innerHTML='<p class="pill bad">Không nhận ra câu hỏi trong file Word này. Thầy cô sao chép đề dán vào ô trên.</p>';return}
+    document.getElementById('imp-text').value=examToText(items);
+    previewImport();
+    const noKey=items.filter(q=>!q.answer).length;
+    if(noKey&&!read.some(r=>r.isKey))res.insertAdjacentHTML('beforeend','<p class="hint">Chưa có đáp án: chọn cùng lúc file đề và file Hướng dẫn chấm (giữ phím Ctrl khi chọn) để lấy đáp án.</p>');
+  }catch(e){res.innerHTML=`<p class="pill bad">${esc?esc(e.message):e.message}</p>`}
 }
 
 /* ---------- các màn hình ---------- */
@@ -1724,7 +1826,7 @@ Câu 4. [Tự luận] Phân tích x² − 9 thành nhân tử.
     <textarea id="imp-text" rows="10" placeholder="Dán nội dung đề vào đây…"></textarea>
     <div class="row">
       <label class="field" style="min-width:180px"><span>Mức độ cho câu không ghi</span><select id="imp-level">${LV.map((l,i)=>`<option value="${i}">${l}</option>`).join('')}</select></label>
-      <label class="field"><span>Hoặc mở tệp .txt</span><input type="file" id="imp-file" accept=".txt,.md,text/plain"></label>
+      <label class="field"><span>Hoặc mở file đề Word (.docx), chọn cùng lúc cả file Hướng dẫn chấm; hoặc tệp .txt</span><input type="file" id="imp-file" multiple accept=".docx,.txt,.md,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>
     </div>
     <div id="imp-result"></div>
   </div>
@@ -2006,8 +2108,8 @@ function parseMatrixBody(body){
       /* hàng con theo mức độ (ô Nội dung gộp từ hàng trên): chọn bài theo yêu cầu cần đạt ghi cùng hàng */
       let byReq=null;
       if(T!==spec&&bais.length>1&&cc&&cc.row<cell.row&&T.cReq>=0){const rc=T.G[cell.row][T.cReq];if(rc&&rc.row===cell.row)byReq=bestBy(rc.paras.join(' '),bais.map(b=>findTopic(b.t)).filter(Boolean))}
-      /* "Câu" và số bị xuống dòng (Câu / 7, Câu1 / 0): nối lại trước khi đọc */
-      const ps=[];cell.paras.forEach((t,p)=>{const L=ps[ps.length-1];if(L&&/(?:câu|c)\s*\(?\s*(?:\d+\s*[,;–-]\s*)*\d*\s*$/i.test(L.t)&&/^\s*\d/.test(t))L.t+=t.trim();else ps.push({t,p})});
+      /* "Câu" và số bị xuống dòng (Câu / 7, Câu1 / 0, 4 Câu / (19, / 20, / 21), (7,8 / ,9, / 10)): nối lại trước khi đọc */
+      const ps=[];cell.paras.forEach((t,p)=>{const L=ps[ps.length-1];if(L&&/(?:câu|c)\s*\(?\s*(?:\d+\s*[,;–-]\s*)*\d*\s*[,;]?\s*$/i.test(L.t)&&/^\s*[\d(,;]/.test(t))L.t+=t.trim();else ps.push({t,p})});
       ps.forEach(({t,p})=>{mxNums(t).forEach(n=>{
         const b=bais.length?mxPick(bais,p):null,tp=(T===spec&&groups.get(cc))||byReq||(b?findTopic(b.t):topics[0]);
         slots.push({n,type:cd.type,level:cd.level,topic:tp?tp.name:''});
@@ -2417,7 +2519,7 @@ dialog.addEventListener('input',e=>{
 });
 dialog.addEventListener('change',e=>{
   const t=e.target;
-  if(t.id==='imp-file'&&t.files[0]){const r=new FileReader();r.onload=()=>{document.getElementById('imp-text').value=r.result;previewImport()};r.readAsText(t.files[0])}
+  if(t.id==='imp-file'&&t.files[0])openExamFiles([...t.files]);
   if(t.id==='mx-file'&&t.files[0])mxLoad(t.files[0]);
   if(t.id==='bk-file'&&t.files[0]){const r=new FileReader();r.onload=()=>{document.getElementById('bk-in').value=r.result};r.readAsText(t.files[0])}
 });
