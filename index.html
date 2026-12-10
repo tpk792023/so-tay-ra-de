@@ -175,6 +175,7 @@ pre.sample{background:var(--bg);border:1px solid var(--line);border-radius:8px;p
     </div>
     <span class="status" id="saveStatus">Đã lưu trong trình duyệt này</span>
     <button class="btn small" data-act="backup">Sao lưu</button>
+    <button class="btn small" data-act="mix-open" title="Chọn file đề Word có sẵn, chọn số mã đề rồi trộn">🔀 Trộn đề có sẵn</button>
     <button class="btn small primary" data-act="new">＋ Đề mới</button>
   </div>
   <div class="rail"><div class="wrap"><nav class="steps" id="steps" aria-label="Các bước"></nav></div></div>
@@ -1606,6 +1607,95 @@ async function openExamFiles(files){
   }catch(e){res.innerHTML=`<p class="pill bad">${esc?esc(e.message):e.message}</p>`}
 }
 
+/* ---------- Trộn đề có sẵn: chọn file đề (+ Hướng dẫn chấm), chọn số mã, bấm trộn ---------- */
+let mixParsed=null;
+/* đọc các file Word: câu hỏi, đáp án, điểm từng phần, thông tin đề */
+async function readExamFiles(files){
+  if(!window.JSZip)throw new Error('Chưa tải được bộ đọc file Word. Kiểm tra kết nối mạng rồi thử lại.');
+  const read=[];
+  for(const f of files){
+    if(!/\.docx$/i.test(f.name))throw new Error(/\.doc$/i.test(f.name)?'Đây là file .doc kiểu cũ: mở bằng Word, Lưu thành (Save As) “Word Document (.docx)” rồi chọn lại.':`“${f.name}” không phải file Word (.docx).`);
+    const z=await JSZip.loadAsync(await f.arrayBuffer()),x=z.file('word/document.xml');if(!x)continue;
+    const L=docxLines(await x.async('string')),all=L.join('\n');
+    const isKey=/hướng dẫn chấm|đáp án và/i.test(all)&&!/^câu \d+\..*\n\s*A\./im.test(all);
+    read.push({L:isKey&&!L.some(t=>/^(hướng dẫn chấm|đáp án và)/i.test(t))?['Hướng dẫn chấm',...L]:L,isKey});
+  }
+  read.sort((a,b)=>a.isKey-b.isKey);
+  const lines=read.flatMap(r=>r.L),items=examFromLines(lines);
+  if(!items)return null;
+  /* điểm từng phần ghi ở tiêu đề phần: "(3 điểm)", ": 3 điểm" */
+  const paper=read.filter(r=>!r.isKey).flatMap(r=>r.L),pts={};
+  paper.forEach(t=>{if(!/^(\d\.\s|phần\s|[IVX]+\.\s)/i.test(t))return;
+    const ty=/nhiều lựa chọn|nhiều phương án/i.test(t)?'mcq':/đúng\s*[\/–-]?\s*sai/i.test(t)?'tf':/trả lời ngắn/i.test(t)?'short':/tự luận/i.test(t)?'essay':'';
+    const m=t.match(/\(\s*(\d+(?:[.,]\d+)?)\s*điểm\s*\)/i)||t.match(/:\s*(\d+(?:[.,]\d+)?)\s*điểm/i);
+    if(ty&&m&&pts[ty]==null)pts[ty]=+m[1].replace(',','.')});
+  const txt=paper.join('\n'),info={};
+  const g=txt.match(/lớp\s*:?\s*(\d{1,2})\b/i);if(g)info.grade=g[1];
+  const d=txt.match(/thời gian[^\n\d]*(\d+)\s*phút/i);if(d)info.duration=+d[1];
+  const sj=txt.match(/môn\s*:?\s*([^\n\-–,(]+?)\s*(?:[-–,(]|lớp|thời gian|$)/im);if(sj)info.subject=sj[1].trim().toLowerCase().replace(/^./,c=>c.toUpperCase()).replace(/\bkhtn\b/i,'Khoa học tự nhiên');
+  const k=txt.match(/(giữa|cuối)\s*(?:học\s*)?k[ìỳiy]\s*(ii|i|1|2)?/i);if(k)info.title=`Kiểm tra ${k[1].toLowerCase()} học kỳ ${/^(ii|2)$/i.test(k[2]||'')?'II':'I'}`;
+  const y=txt.match(/năm học\s*:?\s*(\d{4})\s*[-–]\s*(\d{4})/i);if(y)info.year=`${y[1]} – ${y[2]}`;
+  const qs=parseText(examToText(items),0);
+  return {qs,pts,info,hasKey:read.some(r=>r.isKey)};
+}
+function mixHTML(){
+  const r=mixParsed;
+  let res='';
+  if(r&&r.error)res=`<p class="pill bad">${esc(r.error)}</p>`;
+  else if(r){
+    const c={};TYK.forEach(t=>c[t]=units(r.qs.filter(q=>q.type===t)).length);
+    const noAns=r.qs.filter(q=>(q.type==='mcq'&&!q.answer)||(q.type==='short'&&!q.short)||(q.type==='essay'&&!q.essay)).length;
+    res=`<div class="row">${TYK.filter(t=>c[t]).map(t=>`<span class="pill ok">${c[t]} câu ${TY[t]}</span>`).join('')}${noAns?`<span class="pill warn">${noAns} câu chưa có đáp án</span>`:'<span class="pill ok">Đủ đáp án</span>'}</div>
+    ${noAns&&!r.hasKey?'<p class="hint">Muốn có đáp án các mã: chọn lại, giữ phím Ctrl để chọn cùng lúc file đề và file Hướng dẫn chấm.</p>':''}`;
+  }
+  return `<div class="m-head"><h2>Trộn đề có sẵn</h2><button class="icon" data-act="close" aria-label="Đóng">×</button></div>
+  <div class="m-body">
+    <p class="hint">Chọn file đề Word (.docx). Giữ phím <b>Ctrl</b> để chọn cùng lúc file <b>Hướng dẫn chấm</b>: phần mềm lấy đáp án và làm đáp án cho từng mã. Đề có thể có nhiều lựa chọn, Đúng/Sai, trả lời ngắn, tự luận.</p>
+    <label class="field"><span>File đề và hướng dẫn chấm</span><input type="file" id="mix-file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>
+    <div id="mix-result">${res}</div>
+    <div class="row">
+      <label class="field" style="max-width:140px"><span>Số mã đề</span><input type="number" id="mix-n" min="1" max="24" value="${+S.info.codes||4}"></label>
+      <label class="field" style="max-width:180px"><span>Mã đầu tiên (để trống: tự theo lớp)</span><input type="number" id="mix-start" min="1" value="${esc(S.info.codeStart||'')}"></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="mix-q" ${S.ui.shuffleQ!==false?'checked':''}> Đảo thứ tự câu trong từng phần</label>
+      <label><input type="checkbox" id="mix-o" ${S.ui.shuffleO!==false?'checked':''}> Đảo phương án A, B, C, D</label>
+    </div>
+    <p class="hint">Đề đang soạn trên trang sẽ được thay bằng đề này (thông tin trường giữ nguyên). Cần giữ đề cũ thì bấm Sao lưu trước.</p>
+  </div>
+  <div class="m-foot"><button class="btn ghost" data-act="close">Hủy</button><button class="btn primary" data-act="mix-go" ${r&&!r.error?'':'disabled'}>🔀 Trộn đề</button></div>`;
+}
+async function mixLoad(files){
+  const box=document.getElementById('mix-result');if(box)box.innerHTML='<p class="hint">Đang đọc file…</p>';
+  try{mixParsed=await readExamFiles(files)||{error:'Không nhận ra câu hỏi trong file. Đề cần có các phần (1. Trắc nghiệm nhiều lựa chọn…, PHẦN II. TỰ LUẬN) và câu ghi “Câu 1.”.'}}
+  catch(e){mixParsed={error:e.message||'Không đọc được file này.'}}
+  const n=document.getElementById('mix-n')?.value,st=document.getElementById('mix-start')?.value;
+  openModal(mixHTML());
+  if(n)document.getElementById('mix-n').value=n;if(st!=null)document.getElementById('mix-start').value=st;
+}
+function mixGo(){
+  const r=mixParsed;if(!r||r.error)return;
+  const cur=S,n=blank();
+  const info={...n.info,dept:cur.info.dept||n.info.dept,school:cur.info.school||n.info.school,group:cur.info.group,year:cur.info.year,title:cur.info.title,subject:cur.info.subject,grade:cur.info.grade,duration:cur.info.duration,codePre:cur.info.codePre};
+  Object.entries(r.info).forEach(([k,v])=>{if(v!==''&&v!=null)info[k]=v});
+  info.codes=Math.max(1,Math.min(24,+document.getElementById('mix-n').value||4));
+  info.codeStart=document.getElementById('mix-start').value.trim();
+  const qs=r.qs.map(q=>({...q,topic:q.topic||'Nội dung đề'}));
+  qs.forEach(q=>{delete q._no;delete q._lv});
+  /* điểm mỗi câu theo điểm ghi ở tiêu đề từng phần */
+  const cnt=t=>units(qs.filter(q=>q.type===t)).length,points={...n.points};
+  TYK.forEach(t=>{const c=cnt(t);if(c&&r.pts[t]>0)points[t]=Math.round((t==='tf'?r.pts[t]/c*4:r.pts[t]/c)*10000)/10000});
+  const target={mcq:[0,0,0],tf:[0,0,0],short:[0,0,0],essay:[0,0,0]};
+  units(qs).forEach(u=>target[u.type][u.level]++);
+  S={...n,info,points,target,tfEach:true,topics:[{chapter:'',name:'Nội dung đề',req:''}],questions:qs,
+    tpl:{...cur.tpl},etpl:cur.etpl||n.etpl,
+    ui:{...n.ui,...cur.ui,shuffleQ:document.getElementById('mix-q').checked,shuffleO:document.getElementById('mix-o').checked,mode:'exam',filter:'all'},view:'export'};
+  S.info.score=Math.round(totalPts()*100)/100;
+  S.ui.code=codes()[0];
+  mixParsed=null;save();closeModal();render();
+  toast(`Đã trộn ${info.codes} mã đề: ${codes().map(CN).join(', ')}. Bấm “Tải Word” để lấy đề và đáp án các mã.`);
+}
+
 /* ---------- các màn hình ---------- */
 function steps(){
   const iss=issues().filter(x=>x.sev==='err').length;
@@ -1696,6 +1786,7 @@ V.questions=()=>{
   <section class="card"><div class="row">
     <button class="btn primary" data-act="add">＋ Thêm câu hỏi</button>
     <button class="btn" data-act="import">Dán đề có sẵn / kết quả AI</button>
+    <button class="btn" data-act="mix-open">🔀 Trộn đề có sẵn (file Word)</button>
     <button class="btn" data-act="ai">Soạn câu lệnh cho AI</button>
     <span class="grow"></span><span class="pill">${S.questions.length} câu · ${fmt(totalPts())} / ${fmt(+S.info.score)} điểm</span></div>
     <div class="filters">${[['all','Tất cả'],...TYK.map(t=>[t,TY[t]])].map(([k,l])=>`<button class="chip" data-act="filter" data-v="${k}" aria-pressed="${f===k}">${l}</button>`).join('')}</div>
@@ -2457,6 +2548,8 @@ const ACT={
     closeModal();render();toast('Đã mở tư liệu: '+t.label);
   },
   'mx-open':()=>{mxParsed=null;openModal(mxHTML())},
+  'mix-open':()=>{mixParsed=null;openModal(mixHTML())},
+  'mix-go':()=>mixGo(),
   'mx-use':()=>mxUse(),
   ai:()=>openModal(aiHTML()),
   'copy-ai':()=>copyText('ai-text'),
@@ -2521,6 +2614,7 @@ dialog.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='imp-file'&&t.files[0])openExamFiles([...t.files]);
   if(t.id==='mx-file'&&t.files[0])mxLoad(t.files[0]);
+  if(t.id==='mix-file'&&t.files[0])mixLoad([...t.files]);
   if(t.id==='bk-file'&&t.files[0]){const r=new FileReader();r.onload=()=>{document.getElementById('bk-in').value=r.result};r.readAsText(t.files[0])}
 });
 
