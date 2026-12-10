@@ -896,16 +896,62 @@ function introBlocks(){
   B[B.length-1].after=120;
   return B;
 }
+/* Mục I. Mục đích, II. Hình thức kiểm tra ở đầu file ma trận – đặc tả (mẫu trường); chủ đề ghi số tiết, không ghi điểm */
+const purposeOn=T=>T.purpose??!!T.school;
+function purposeDefault(){const m=String(S.info.title||'').match(/(học\s*k[ìỳi])\s*(II|I)\b/i);return `- Kiểm tra kiến thức đã học ở ${m?'HK'+m[2].toUpperCase():'học kì'}.\n- HS biết vận dụng kiến thức đã học vào để làm bài kiểm tra.`}
+function purposeChapters(){const T=S.tpl,a=[];specRows().forEach(r=>{if(r.name==='(Chưa gắn chủ đề)')return;const c=(T.chapter&&r.chapter)||r.name;if(c&&!a.includes(c))a.push(c)});return a}
+const LV_FULL={'biết':'nhận biết','hiểu':'thông hiểu'};
+function purposeBlocks(){
+  const T=S.tpl,i=S.info,U=units(S.questions),tot=sumU(U)||1,tiet=T.tiet||{};
+  const nf=n=>String(Math.round(n*10)/10).replace('.',','),pc=us=>nf(sumU(us)/tot*100)+'%';
+  const L=(lv,t,o={})=>({k:'p',runs:[[t,{}]],ind:lv,after:20,...o});
+  const H=t=>({k:'p',runs:[[t,{b:true}]],ind:0,before:120,after:40});
+  const B=[H('I. MỤC ĐÍCH KIỂM TRA')];
+  String(T.purposeText??purposeDefault()).split('\n').map(s=>s.trim()).filter(Boolean).forEach(s=>B.push(L(1,s)));
+  B.push(H('II. HÌNH THỨC KIỂM TRA'));
+  const ch=purposeChapters();
+  if(ch.length){
+    B.push(L(1,'- Nội dung kiểm tra bao gồm các chủ đề:'));
+    let sum=0,any=false;
+    ch.forEach(c=>{const n=parseFloat(String(tiet[c]??'').replace(',','.'));if(n>0){sum+=n;any=true}B.push(L(1,`+ ${c}${n>0?`: ${nf(n)} tiết`:''}`))});
+    if(any)B.push(L(3,`Tổng số: ${nf(sum)} tiết`));
+  }
+  if(T.scope)B.push(L(1,`- Phạm vi kiểm tra: ${T.scope}`));
+  B.push(L(1,`- Thời gian làm bài: ${i.duration} phút.`));
+  const obj=U.filter(u=>u.type!=='essay'),es=U.filter(u=>u.type==='essay');
+  B.push(L(1,`- Hình thức kiểm tra: ${obj.length&&es.length?`Kết hợp trắc nghiệm ${pc(obj)} và tự luận ${pc(es)}`:obj.length?'Trắc nghiệm':'Tự luận'}.`));
+  const lv=[0,1,2].map(l=>[l,U.filter(u=>u.level===l)]).filter(x=>x[1].length);
+  if(lv.length)B.push(L(1,`- Mức độ đề: ${lv.map(([l,us])=>{const n=LV[l].trim().toLowerCase();return `${pc(us)} ${LV_FULL[n]||n}`}).join('; ')}.`));
+  /* Cấu trúc đề: số câu từng dạng, chia theo mức độ, điểm mỗi câu */
+  const lvTxt=us=>[0,1,2].map(l=>[l,us.filter(u=>u.level===l).length]).filter(x=>x[1]).map(([l,n])=>`${n} câu ${LV[l].trim().toLowerCase()}`).join('; ');
+  const each=us=>new Set(us.map(u=>Math.round(u.pts*100))).size===1?` (mỗi câu ${vn(us[0].pts)} điểm)`:` (${vn(sumU(us))} điểm)`;
+  const R=(ind,runs)=>({k:'p',runs,ind,after:20});
+  if(U.length){
+    B.push(L(1,'- Cấu trúc đề:'));
+    const objT=TYK.filter(t=>t!=='essay'&&obj.some(u=>u.type===t));
+    if(objT.length){
+      B.push(R(1,[[`+ PHẦN I. TRẮC NGHIỆM KHÁCH QUAN (${vn(sumU(obj))} ĐIỂM)`,{b:true}]]));
+      objT.forEach((t,k)=>{const us=obj.filter(u=>u.type===t);const nm={mcq:'Trắc nghiệm nhiều lựa chọn:',tf:'Trắc nghiệm dạng Đúng/Sai:',short:'Trắc nghiệm trả lời ngắn:'}[t];
+        B.push(R(2,[[`${k+1}. ${nm}`,{b:true}],[` ${t==='mcq'?'Lựa chọn đúng nhất: ':''}${us.length} câu gồm ${lvTxt(us)}${each(us)}`,{}]]))});
+    }
+    if(es.length)B.push(R(1,[[`+ PHẦN ${objT.length?'II':'I'}. TỰ LUẬN (${vn(sumU(es))} ĐIỂM):`,{b:true}],[` ${es.length} câu ${lvTxt(es).replace(/^\d+ câu /,'').includes(';')?'gồm '+lvTxt(es):lvTxt(es).replace(/^\d+ câu /,'')}${each(es)}`,{}]]));
+  }
+  B[B.length-1].after=120;
+  return B;
+}
 /* Mỗi phần (ma trận / đặc tả) = danh sách khối, dựng ra HTML hoặc Word */
 function docBlocks(k,i,n){
-  const T=S.tpl,B=[];
+  const T=S.tpl,B=[],pur=purposeOn(T);
   if(T.school){
     if(i===0)B.push({k:'schoolHead'},{k:'p',runs:[[schoolTitle(),{b:true}]],al:'c',before:240,big:true},{k:'p',runs:[[schoolSub(),{b:true}]],al:'c',after:160});
-    B.push({k:'p',runs:[[`${i+1}. ${k==='m'?T.mTitle:T.sTitle}`,{b:true}]],ind:1,before:120,after:60});
-    if(k==='m'&&T.intro)B.push(...introBlocks());
-    if(k==='s'&&T.phanMon)B.push({k:'p',runs:[[`${i+1}.1. Phân môn ${T.phanMon}`,{b:true}]],ind:1,after:80});
+    if(i===0&&pur)B.push(...purposeBlocks());
+    const no=pur?ROMAN[i+2]:String(i+1),ttl=k==='m'?T.mTitle:T.sTitle;
+    B.push({k:'p',runs:[[pur?`${no}. ${up(ttl)}`:`${no}. ${ttl}`,{b:true}]],ind:pur?0:1,before:120,after:60});
+    if(k==='m'&&T.intro&&!pur)B.push(...introBlocks());
+    if(k==='s'&&T.phanMon)B.push({k:'p',runs:[[`${no}.1. Phân môn ${T.phanMon}`,{b:true}]],ind:1,after:80});
   }else{
     if(i===0)B.push({k:'head'});
+    if(i===0&&pur)B.push(...purposeBlocks());
     B.push({k:'p',runs:[[up(k==='m'?T.mTitle:T.sTitle),{b:true}]],al:'c',before:240,after:20,big:true},{k:'p',runs:[[subtitle(),{i:true}]],al:'c',after:160});
   }
   B.push({k:'tbl',m:buildTable(k==='s')});
@@ -1311,6 +1357,11 @@ function tplPanel(){
     ${inp('mTitle',T.school?'Tên mục 1':'Tiêu đề ma trận')}
     ${inp('sTitle',T.school?'Tên mục 2':'Tiêu đề bản đặc tả')}
   </div>
+  <h3>Mục đích và hình thức kiểm tra (đầu file)</h3>
+  <div class="row"><label class="check"><input type="checkbox" id="tp-purpose" data-tpl="purpose" ${purposeOn(T)?'checked':''}>Có mục I. Mục đích kiểm tra, II. Hình thức kiểm tra</label></div>
+  ${purposeOn(T)?`<div class="form"><label class="field" style="grid-column:1/-1"><span>Mục đích kiểm tra (mỗi ý một dòng)</span><textarea id="tp-purposeText" data-tpl="purposeText" rows="3">${esc(T.purposeText??purposeDefault())}</textarea></label></div>
+  <p class="hint">Số tiết của từng chủ đề (chỉ ghi số tiết, không ghi điểm). Để trống thì chỉ ghi tên chủ đề.</p>
+  <div class="form">${purposeChapters().map((c,k)=>`<label class="field"><span>${esc(c)}</span><input id="tp-tiet${k}" data-tpl-tiet="${esc(c)}" inputmode="decimal" value="${esc((T.tiet||{})[c]??'')}" placeholder="Số tiết"></label>`).join('')||'<p class="muted">Chưa có chủ đề ở bước Ma trận.</p>'}</div>`:''}
   <div class="form">${[0,1,2].map(i=>`<label class="field"><span>Tên mức độ ${i+1}</span><input id="tp-lv${i}" data-tpl-lv="${i}" value="${esc(T.lv[i])}"></label>`).join('')}</div>
   <h3>Cột và cách trình bày</h3>
   <div class="row">${chk('chapter','Cột Chương')}${chk('content','Cột Nội dung')}${chk('subjCol','Cột Phân môn')}${chk('total','Cột Tổng')}${chk('percent','Cột Tỉ lệ % điểm')}${chk('pctPts','Ghi số điểm dưới tỉ lệ %')}${chk('abbr','Viết tắt mức độ (B, H, VD)')}${chk('tnkq','Nhóm cột TNKQ')}${chk('color','Tô màu theo dạng câu')}${chk('footMerge','Gộp tỉ lệ % theo dạng câu')}${chk('sFoot','Đặc tả có dòng tổng điểm và tỉ lệ')}${chk('intro','Phần mô tả cấu trúc đề')}${chk('school','Đầu trang theo mẫu trường')}
@@ -2585,7 +2636,8 @@ main.addEventListener('input',e=>{
   if(t.dataset.target){const [ty,l]=t.dataset.target.split(':');S.target[ty][+l]=Math.max(0,parseInt(t.value)||0);save()}
   if(t.dataset.topic){const [i,k]=t.dataset.topic.split(':');S.topics[+i][k]=t.value;save()}
   if('ptf' in t.dataset){S.points.tf=t.value===''?'':+t.value*4;save()}
-  if(t.dataset.tpl){const k=t.dataset.tpl;const v=t.type==='checkbox'?t.checked:t.value;if(k==='splitmode'){S.tpl.split=v!=='none';if(v!=='none')S.tpl.types=v}else S.tpl[k]=k==='font'?+v:v;if(!/Title$/.test(k)&&!['include','phanMon','scope','place'].includes(k))S.tpl.preset='custom';save()}
+  if(t.dataset.tpl){const k=t.dataset.tpl;const v=t.type==='checkbox'?t.checked:t.value;if(k==='splitmode'){S.tpl.split=v!=='none';if(v!=='none')S.tpl.types=v}else S.tpl[k]=k==='font'?+v:v;if(!/Title$/.test(k)&&!['include','phanMon','scope','place','purpose','purposeText'].includes(k))S.tpl.preset='custom';save()}
+  if(t.dataset.tplTiet!=null){S.tpl.tiet={...(S.tpl.tiet||{}),[t.dataset.tplTiet]:t.value};save()}
   if(t.dataset.etpl){const k=t.dataset.etpl;const v=t.type==='checkbox'?t.checked:t.value;S.etpl[k]=k==='font'?+v:v;if(!['endText','noteText','abObj','abEssay','ckNote'].includes(k))S.etpl.preset='custom';save()}
   if(t.dataset.etplName){S.etpl.names[t.dataset.etplName]=t.value;save()}
   if(t.dataset.tplLv){S.tpl.lv[+t.dataset.tplLv]=t.value;S.tpl.preset='custom';save()}
@@ -2595,7 +2647,7 @@ main.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.ui){S.ui[t.dataset.ui]=t.checked;render();return}
   if(t.dataset.flag){S[t.dataset.flag]=t.checked;render();return}
-  if(t.dataset.target||'re' in t.dataset||t.dataset.topic||t.dataset.tpl||t.dataset.tplLv||t.dataset.tplSign||t.dataset.etpl||t.dataset.etplName||'ptf' in t.dataset)setTimeout(render,0);
+  if(t.dataset.target||'re' in t.dataset||t.dataset.topic||t.dataset.tpl||t.dataset.tplTiet!=null||t.dataset.tplLv||t.dataset.tplSign||t.dataset.etpl||t.dataset.etplName||'ptf' in t.dataset)setTimeout(render,0);
 });
 dialog.addEventListener('input',e=>{
   const t=e.target;if(!E)return;
