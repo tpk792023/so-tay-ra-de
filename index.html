@@ -171,7 +171,7 @@ pre.sample{background:var(--bg);border:1px solid var(--line);border-radius:8px;p
   <div class="wrap bar">
     <div class="brand">
       <svg class="mark" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" rx="9" fill="var(--nav)"/><path d="M9 11h12M9 16h12M9 21h7" stroke="var(--nav-ink)" stroke-width="1.8" stroke-linecap="round"/><path d="M17 21l4 4 8-10" fill="none" stroke="var(--gold)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <div><b>Sổ Tay Ra Đề</b><small>Soạn · kiểm tra · trộn mã đề · bản 05/12/2026 (14)</small></div>
+      <div><b>Sổ Tay Ra Đề</b><small>Soạn · kiểm tra · trộn mã đề · bản 12/12/2026 (15)</small></div>
     </div>
     <span class="status" id="saveStatus">Đã lưu trong trình duyệt này</span>
     <button class="btn small" data-act="backup">Sao lưu</button>
@@ -2075,15 +2075,16 @@ const MX_TYPE=s=>{const t=String(s||'').toLowerCase();
 /* Một bảng ma trận / đặc tả: tìm hàng mức độ, cột theo dạng câu, cột chương – nội dung – yêu cầu */
 function mxTable(tbl){
   const G=mxGrid(tbl),nc=Math.max(0,...G.map(r=>r.length));
-  let lr=-1;
-  for(let r=0;r<Math.min(G.length,8)&&lr<0;r++){
+  /* hàng có nhiều ô Biết – Hiểu – Vận dụng nhất (có mẫu ghi mức độ của Tự luận ở hàng trên, gộp dọc xuống) */
+  let lr=-1,lrN=2;
+  for(let r=0;r<Math.min(G.length,8);r++){
     const n=G[r].filter((c,k)=>c&&c.row===r&&(k===c.col)&&MX_LV(mxText(c))>=0).length;
-    if(n>=3)lr=r;
+    if(n>lrN){lr=r;lrN=n}
   }
   if(lr<0)return null;
   const cols=[];
   for(let k=0;k<nc;k++){
-    const c=G[lr][k];if(!c||c.row!==lr)continue;
+    const c=G[lr][k];if(!c)continue;
     const lv=MX_LV(mxText(c));if(lv<0)continue;
     let type=null;
     for(let r=lr-1;r>=0&&!type;r--){const h=G[r][k];if(h)type=MX_TYPE(mxText(h))}
@@ -2101,9 +2102,23 @@ function mxTable(tbl){
   }
   const body=[],totals={},rep=new Map();let pr=-1;
   const key=cCont>=0?cCont:cChap;
+  /* ô bị cắt ngang sang trang mới mà chữ (căn giữa) nằm hết ở trang sau: phần trống cuối trang trước là cùng một ô */
+  for(let r=lr+2;r<G.length;r++){
+    if(!tbl.rows[r]||!tbl.rows[r].pageCont)continue;
+    const join=k=>{const a=G[r-1][k],b=G[r][k];if(k<0||!a||!b||a===b||b.row!==r||a.row<=lr||!mxText(b))return false;
+      a.paras=[...a.paras.filter(Boolean),...b.paras];for(let y=r;y<G.length;y++)for(let x=0;x<G[y].length;x++)if(G[y][x]===b)G[y][x]=a;return true};
+    const blank=k=>{const a=k>=0&&G[r-1][k];return a&&a.row>lr&&!mxText(a)&&!(tbl.rows[a.row]||{}).pageCont};
+    const chap=blank(cChap)&&join(cChap);
+    if(blank(cCont))join(cCont);
+    else if(chap&&cReq>=0&&G[r-1][cCont]!==G[r][cCont]){
+      const lv=c=>{const m=mxText(c).match(/^[*•+\-–\s]*(nhận biết|nhận biêt|biết|thông hiểu|hiểu|vận dụng)/i);return m?(/hiểu/i.test(m[1])?1:/vận/i.test(m[1])?2:0):-1};
+      if(lv(G[r-1][cReq])>=0&&lv(G[r][cReq])>lv(G[r-1][cReq]))join(cCont);
+    }
+  }
   for(let r=lr+1;r<G.length;r++){
     for(let k=0;k<G[r].length;k++){const c=G[r][k];if(c&&rep.has(c))G[r][k]=rep.get(c)}
     const first=G[r].filter(c=>c&&c.row===r).map(mxText).find(Boolean)||'';
+    if(/^(duyệt của|người ra đề|giáo viên bộ môn|tổ trưởng|hiệu trưởng)/i.test(first))continue;/* hàng chữ ký cuối bảng */
     if(/^(tổng|tỉ lệ|tỷ lệ|tổng cộng)/i.test(first)){
       const kind=/điểm/i.test(first)?'pts':/câu/i.test(first)?'n':/tỉ lệ|tỷ lệ/i.test(first)?'pct':'n';
       if(!totals[kind]){totals[kind]={};cols.forEach(c=>{const x=G[r][c.k];if(x&&x.col===c.k)totals[kind][c.k]=mxNum(mxText(x))})}
@@ -2117,6 +2132,8 @@ function mxTable(tbl){
     if(pr>=0&&key>=0&&G[pr][key]&&(!kt||pc&&G[r][key].row===r&&!MX_BAI.test(kt)&&!MX_CHAP.test(kt))){
       for(let k=0;k<G[r].length;k++){
         const c=G[r][k],t=G[pr][k];if(!c||!t||c===t||c.row!==r||t.row<=lr)continue;
+        /* ô trống ở trên gộp từ các hàng trước: câu ghi ở đây thuộc bài của hàng này, không dồn lên ô đó */
+        if(!rep.has(c)&&t.row<pr&&cols.some(x=>x.k===k)){if(mxText(c)){c.row=pr;G[pr][k]=c}continue}
         if(!rep.has(c)){t.paras.push(...c.paras);rep.set(c,t)}
         G[r][k]=t;
       }
@@ -2147,6 +2164,7 @@ const mxCleanBai=s=>String(s||'').replace(/\s+/g,' ').trim().replace(/^((?:Bài|
 const mxCleanChap=s=>String(s||'').replace(/\s+/g,' ').trim().replace(/^((?:Chương|Chủ đề|Phần)\s*[\dIVX]+)\s*[.:]?\s*(?=\S)/i,'$1. ').replace(/\(\s+/g,'(').replace(/\s+\)/g,')').replace(/\s*[.;,]\s*$/,'').trim();
 function mxNums(text){
   /* Câu 5; Câu 7-10; Câu (7, 8, 9, 10); (Câu 11, 12, 13, 14) */
+  text=String(text||'').replace(/c\s*â\s*u(?=\s*[\d(])/gi,'Câu');
   const out=[];const one='\\d+(?:\\s*(?:[-–]|đến)\\s*(?:câu|c)?\\s*\\d+)?';
   const re=new RegExp(`(?:câu|c)\\s*\\(?\\s*(${one}(?:\\s*[,;]\\s*(?:câu|c)?\\s*${one})*)`,'gi');let m;
   while((m=re.exec(text)))m[1].split(/[,;]/).forEach(part=>{
@@ -2231,9 +2249,9 @@ function parseMatrixBody(body){
       const rc=spec.G[r][spec.cReq];if(!rc||rc.row<=spec.lr||done.has(rc))return;done.add(rc);
       const t=groups.get(rowBais(spec,rc.row).cc);if(!t)return;
       /* "… cây trồng. Thông hiểu:" viết liền một dòng: tách ra trước khi đọc mức độ */
-      rc.paras.flatMap(l=>l.split(/\s+(?=(?:nhận biết|thông hiểu|vận dụng cao|vận dụng)\s*:)/i)).forEach(line=>{
+      rc.paras.flatMap(l=>l.split(/\s+(?=[*•]?\s*(?:nhận bi[ếê]t|thông hiểu|vận dụng cao|vận dụng)\s*:)/i)).forEach(line=>{
         let x=line.trim();if(!x)return;
-        const m=x.match(/^(biết|nhận biết|hiểu|thông hiểu|vận dụng(?: cao)?)\s*(?::\s*|$)/i);
+        const m=x.match(/^[*•]?\s*(biết|nhận bi[ếê]t|hiểu|thông hiểu|vận dụng(?: cao)?)\s*(?::\s*|$)/i)||x.match(/^[*•]\s*(nhận bi[ếê]t|thông hiểu|vận dụng(?: cao)?)\s+/i);
         if(m){t._lv=/hiểu/i.test(m[1])?1:/vận/i.test(m[1])?2:0;x=x.slice(m[0].length).trim();if(!x)return}
         t._acc[t._lv].push(x);
       });
@@ -2241,7 +2259,7 @@ function parseMatrixBody(body){
     topics.forEach(t=>{t.req=t._acc.map((L,k)=>L.length?`${LVN[k]}: ${L.join(' ')}`:'').filter(Boolean).join('\n');delete t._acc;delete t._lv});
   }else if(mat)collect(mat);
   /* --- các câu: số câu ghi trong bản đặc tả (Câu 1, Câu 2…) hoặc số lượng trong ma trận --- */
-  const slots=[];
+  const slots=[],shared=[];
   const fromNums=T=>{
     const seenCell=new Set();
     T.body.forEach(r=>T.cols.forEach(cd=>{
@@ -2252,13 +2270,19 @@ function parseMatrixBody(body){
       if(T!==spec&&bais.length>1&&cc&&cc.row<cell.row&&T.cReq>=0){const rc=T.G[cell.row][T.cReq];if(rc&&rc.row===cell.row)byReq=bestBy(rc.paras.join(' '),bais.map(b=>findTopic(b.t)).filter(Boolean))}
       /* "Câu" và số bị xuống dòng (Câu / 7, Câu1 / 0, 4 Câu / (19, / 20, / 21), (7,8 / ,9, / 10)): nối lại trước khi đọc */
       const ps=[];cell.paras.forEach((t,p)=>{const L=ps[ps.length-1];if(L&&/(?:câu|c)\s*\(?\s*(?:\d+\s*[,;–-]\s*)*\d*\s*[,;]?\s*$/i.test(L.t)&&/^\s*[\d(,;]/.test(t))L.t+=t.trim();else ps.push({t,p})});
+      /* bản đặc tả: ô số câu gộp dọc qua nhiều bài thì chia lần lượt theo số bài */
+      let share=null;
+      if(T===spec){const gs=[];T.body.forEach(y=>{if(T.G[y][cd.k]===cell){const g=groups.get(rowBais(T,y).cc);if(g&&!gs.includes(g))gs.push(g)}});
+        const ns=ps.flatMap(x=>mxNums(x.t));
+        if(gs.length>1&&ns.length){const w=gs.flatMap(g=>g._ks.map(()=>g));share=new Map(ns.map((n,i)=>[n,w[Math.floor(i*w.length/ns.length)]]));shared.push(...ns)}}
       ps.forEach(({t,p})=>{mxNums(t).forEach(n=>{
-        const b=bais.length?mxPick(bais,p):null,tp=(T===spec&&groups.get(cc))||byReq||(b?findTopic(b.t):topics[0]);
+        const b=bais.length?mxPick(bais,p):null,tp=(share&&share.get(n))||(T===spec&&groups.get(cc))||byReq||(b?findTopic(b.t):topics[0]);
         slots.push({n,type:cd.type,level:cd.level,topic:tp?tp.name:''});
       })});
     }));
   };
   if(spec)fromNums(spec);
+  if(shared.length)warn.push(`Câu ${shared.join(', ')} ghi chung một ô cho nhiều bài nên phần mềm tự chia cho các bài. Thầy cô xem lại bài của các câu này.`);
   if(!slots.length&&mat)fromNums(mat);
   let numbered=slots.length>0;
   if(!numbered){
@@ -2418,17 +2442,37 @@ function pdfParas(lines){
   });
   return P;
 }
+/* bảng nhiều trang mà cột mỗi trang lệch nhau vài pt (bảng bị kéo tay trong Word): hàng đủ cột thì ghép theo
+   thứ tự cột, hàng thiếu cột (tiêu đề, dòng tổng) thì theo hàng đủ cột gần nhất. Không chắc thì trả về null */
+function pdfAlign(g,tables){
+  const info=tables.map(t=>{const ys=pdfUniq(t.H.map(h=>h.y),2),rows=[];
+    for(let r=0;r<ys.length-1;r++){const m=(ys[r]+ys[r+1])/2;rows.push(pdfUniq(t.V.filter(v=>v.a<=m&&v.b>=m).map(v=>v.x),2))}return {t,rows}});
+  const n=Math.max(0,...info.flatMap(o=>o.rows.map(r=>r.length)));
+  if(n<6||g.xs.length<=n)return false;
+  const base=info.flatMap(o=>o.rows).find(r=>r.length===n);
+  for(const o of info){
+    const full=o.rows.map((r,i)=>r.length===n?i:-1).filter(i=>i>=0);
+    if(full.some(i=>o.rows[i].some((x,k)=>Math.abs(x-base[k])>28)))return false;
+    o.loc=o.rows.map((r,i)=>{
+      if(r.length===n)return r;
+      const f=full.slice().sort((a,b)=>Math.abs(a-i)-Math.abs(b-i))[0],ref=f!=null?o.rows[f]:base;
+      return r.every(x=>ref.some(y=>Math.abs(y-x)<7))?ref.map(y=>{const h=r.find(x=>Math.abs(x-y)<7);return h??y}):null;
+    });
+    if(o.loc.some(l=>!l))return false;
+  }
+  info.forEach(o=>o.t.loc=o.loc);g.xs=base;return true;
+}
 /* một bảng PDF → dạng bảng như mxReadXml (hàng, ô, gộp ngang/dọc) */
 function pdfGrid(t,xs,items){
   const ys=pdfUniq(t.H.map(h=>h.y),2);if(ys.length<2||xs.length<2)return null;
-  const R=ys.length-1,C=xs.length-1;
-  const hasV=(xi,r)=>{const m=(ys[r]+ys[r+1])/2;return t.V.some(v=>Math.abs(v.x-xs[xi])<2&&v.a<=m&&v.b>=m)};
-  const hasH=(yi,c)=>{const m=(xs[c]+xs[c+1])/2;return t.H.some(h=>Math.abs(h.y-ys[yi])<2&&h.a<=m&&h.b>=m)};
+  const R=ys.length-1,C=xs.length-1,X=r=>t.loc?t.loc[r]:xs;
+  const hasV=(xi,r)=>{const m=(ys[r]+ys[r+1])/2;return t.V.some(v=>Math.abs(v.x-X(r)[xi])<2&&v.a<=m&&v.b>=m)};
+  const hasH=(yi,c)=>{const l=X(Math.min(yi,R-1)),m=(l[c]+l[c+1])/2;return t.H.some(h=>Math.abs(h.y-ys[yi])<2&&h.a<=m&&h.b>=m)};
   const id=(r,c)=>r*C+c,par=[...Array(R*C).keys()],f=x=>par[x]===x?x:(par[x]=f(par[x]));
-  const at=it=>{const x=it.x+Math.min(it.w/2,2),y=it.cy;if(x<xs[0]||x>xs[C]||y<ys[0]||y>ys[R])return null;let c=0;while(c<C-1&&x>xs[c+1])c++;let r=0;while(r<R-1&&y>ys[r+1])r++;return [r,c]};
+  const at=it=>{const x=it.x+Math.min(it.w/2,2),y=it.cy;if(y<ys[0]||y>ys[R])return null;let r=0;while(r<R-1&&y>ys[r+1])r++;const l=X(r);if(x<l[0]||x>l[C])return null;let c=0;while(c<C-1&&x>l[c+1])c++;return [r,c]};
   /* hàng Biết – Hiểu – Vận dụng: trang sau lặp lại tiêu đề, ô gộp dọc của trang trước không được nối vào tiêu đề */
   const fine={};items.forEach(it=>{const p=at(it);if(p)(fine[p[0]*C+p[1]]=fine[p[0]*C+p[1]]||[]).push(it)});
-  let lr=-1;for(let r=0;r<R&&lr<0;r++){let n=0;for(let c=0;c<C;c++){const L=fine[r*C+c];if(L&&MX_LV(pdfLines(L).map(l=>l.t).join(' '))>=0)n++}if(n>=3)lr=r}
+  let lr=-1;let lrN=2;for(let r=0;r<Math.min(R,8);r++){let n=0;for(let c=0;c<C;c++){const L=fine[r*C+c];if(L&&MX_LV(pdfLines(L).map(l=>l.t).join(' '))>=0)n++}if(n>lrN){lr=r;lrN=n}}
   for(let r=0;r<R;r++)for(let c=0;c<C;c++){
     if(c<C-1&&!hasV(c+1,r))par[f(id(r,c))]=f(id(r,c+1));
     if(r<R-1&&r!==lr&&!hasH(r+1,c))par[f(id(r,c))]=f(id(r+1,c));
@@ -2469,13 +2513,14 @@ async function readPdfBody(buf){
     items.forEach(it=>{delete it.raw;delete it.w0});
     chars+=items.reduce((a,it)=>a+it.s.length,0);
     const segs=pdfSegs(await page.getOperatorList(),lib.OPS,vp.transform);
-    pages.push({items,tables:pdfTables(segs.H,segs.V)});
+    const pw=vp.width;/* bỏ đường kẻ nằm ngoài tờ giấy */
+    pages.push({items,tables:pdfTables(segs.H.filter(h=>h.a<pw),segs.V.filter(v=>v.x>-2&&v.x<pw+2))});
   }
   if(chars<30)return {error:'File PDF này là ảnh chụp nên phần mềm không đọc được chữ. Thầy cô dùng file Word (.docx) hoặc file PDF xuất từ Word.'};
   /* các bảng cùng lề trái – phải (một bảng bị ngắt qua nhiều trang) dùng chung các cột */
   const all=pages.flatMap(p=>p.tables),groups=[];
   all.forEach(t=>{let g=groups.find(g=>Math.abs(g.x0-t.x0)<3&&Math.abs(g.x1-t.x1)<3);if(!g)groups.push(g={x0:t.x0,x1:t.x1,xs:[]});g.xs.push(...t.V.map(v=>v.x));t.g=g});
-  groups.forEach(g=>g.xs=pdfUniq(g.xs,2));
+  groups.forEach(g=>{g.xs=pdfUniq(g.xs,2);pdfAlign(g,all.filter(t=>t.g===g))});
   const body=[];
   pages.forEach(pg=>{
     const out=[],used=new Set();
